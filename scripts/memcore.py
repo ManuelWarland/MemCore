@@ -25,7 +25,7 @@ for _stream in (sys.stdout, sys.stderr, sys.stdin):
     if hasattr(_stream, "reconfigure"):
         _stream.reconfigure(encoding="utf-8")
 
-__version__ = "0.3.0"
+__version__ = "0.3.1"
 # Only used by the opt-in `check-updates` subcommand — the single command that
 # ever makes a network call. Nothing else in MemCore talks to the outside.
 REPO = "ManuelWarland/MemCore"
@@ -50,8 +50,18 @@ SEMANTIC_MODEL = os.environ.get(
     "MEMCORE_EMBED_MODEL", "sentence-transformers/paraphrase-multilingual-mpnet-base-v2")
 EMBED_DIM = int(os.environ.get("MEMCORE_EMBED_DIM", "768"))
 _SEMANTIC_OFF = os.environ.get("MEMCORE_SEMANTIC", "1") == "0"
+# Unload the model after this many seconds without an embedding (0 = keep it
+# loaded forever). Each MCP server used to keep its ~1 GB copy for its whole
+# life, so every AI session that had searched once held one (several GB on a
+# machine running four or five assistants). Reloading takes 5-15 s, in the
+# background for a server: lexical search answers meanwhile.
+EMBED_IDLE = float(os.environ.get("MEMCORE_EMBED_IDLE", "600"))
 _embedder = None
 _semantic_import_ok = None
+_embedder_last_use = 0.0
+_embed_busy = 0            # embeddings in progress (never unload under them)
+_busy_lock = threading.Lock()
+_janitor_started = False
 
 
 def semantic_available():
@@ -86,7 +96,51 @@ def _get_embedder():
                 warnings.simplefilter("ignore")  # fastembed's mean-pooling notice; model works fine
                 from fastembed import TextEmbedding
                 _embedder = TextEmbedding(SEMANTIC_MODEL)
+                _touch_embedder()
+                _start_janitor()
     return _embedder
+
+
+def _touch_embedder():
+    global _embedder_last_use
+    _embedder_last_use = time.monotonic()
+
+
+def unload_idle_embedder():
+    """Drop the model if nothing embedded for EMBED_IDLE seconds and no
+    embedding is running. Returns True if it was unloaded. The next search or
+    background embed loads it again (lazily, see _embedder_ready)."""
+    global _embedder, _embedder_loading
+    if EMBED_IDLE <= 0 or _embedder is None:
+        return False
+    with _embedder_lock:
+        with _busy_lock:
+            if _embedder is None or _embed_busy or time.monotonic() - _embedder_last_use < EMBED_IDLE:
+                return False
+            _embedder = None
+            _embedder_loading = False  # so _embedder_ready() starts a fresh load next time
+    import gc
+    gc.collect()
+    return True
+
+
+def _start_janitor():
+    """One daemon thread per process that unloads the model once idle. Started
+    the first time the model loads; harmless in a short-lived CLI."""
+    global _janitor_started
+    if _janitor_started or EMBED_IDLE <= 0:
+        return
+    _janitor_started = True
+
+    def run():
+        while True:
+            time.sleep(max(5.0, min(60.0, EMBED_IDLE / 4)))
+            try:
+                unload_idle_embedder()
+            except Exception:
+                pass
+
+    threading.Thread(target=run, name="memcore-embed-idle", daemon=True).start()
 
 
 _embedder_loading = False
@@ -113,12 +167,20 @@ def _embedder_ready(wait=False):
 def _embed_texts(texts):
     """Embed and L2-normalise each vector, so sqlite-vec's default L2 KNN
     ranks by cosine similarity."""
-    out = []
-    for v in _get_embedder().embed(list(texts), batch_size=16):
-        v = [float(x) for x in v]
-        norm = sum(x * x for x in v) ** 0.5 or 1.0
-        out.append([x / norm for x in v])
-    return out
+    global _embed_busy
+    with _busy_lock:
+        _embed_busy += 1
+    try:
+        out = []
+        for v in _get_embedder().embed(list(texts), batch_size=16):
+            v = [float(x) for x in v]
+            norm = sum(x * x for x in v) ** 0.5 or 1.0
+            out.append([x / norm for x in v])
+        return out
+    finally:
+        with _busy_lock:
+            _embed_busy -= 1
+        _touch_embedder()
 
 
 def _embed_input(name, description, content):
@@ -950,6 +1012,7 @@ def embed_status():
     finally:
         con.close()
     return {"semantic_available": semantic_available(), "model": SEMANTIC_MODEL,
+            "model_loaded": _embedder is not None, "unload_after_idle_s": EMBED_IDLE,
             "entries": total, "embedded": embedded, "stale_or_missing": total - embedded}
 
 

@@ -4,6 +4,17 @@ All notable changes to MemCore. Dates are ISO-8601.
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-11-05
+
+### Changed
+- The semantic model is unloaded after 10 minutes without a search or an
+  embedding (`MEMCORE_EMBED_IDLE`, seconds, `0` keeps it). Each MCP server used
+  to keep its own copy for its whole life, so every AI session that had
+  searched once held about 1.9 GB of private memory (measured on Windows).
+  Once unloaded the process drops to about 0.55 GB. The next search loads the
+  model again in the background and lexical search answers meanwhile.
+  `embed_status` now reports `model_loaded` and `unload_after_idle_s`.
+
 ## [0.3.0] - 2026-11-01
 
 ### Added

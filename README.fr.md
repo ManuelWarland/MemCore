@@ -225,6 +225,14 @@ gêner le démarrage du client. Réglages : `MEMCORE_AUTO_EMBED=0` le coupe,
 `MEMCORE_AUTO_EMBED_INTERVAL` (secondes entre deux vérifications au repos, 10
 par défaut). Les connexions en lecture seule ne le lancent jamais.
 
+**Modèle déchargé au repos** : un processus libère le modèle après 10 minutes
+sans recherche ni calcul, et le recharge à la demande suivante (en arrière-plan
+pour un serveur : la recherche par mots répond pendant ce temps). Mesuré sous
+Windows : environ 1,9 Go de mémoire privée avec le modèle, 0,55 Go une fois
+déchargé, donc à peu près 1,3 Go rendu par session d'IA au repos. Le
+rechargement prend 15 à 30 s sur un disque dur. `MEMCORE_EMBED_IDLE` règle le
+délai en secondes (600 par défaut, `0` garde le modèle chargé).
+
 ---
 
 ## Mise à jour

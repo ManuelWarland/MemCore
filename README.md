@@ -217,6 +217,14 @@ Settings: `MEMCORE_AUTO_EMBED=0` turns it off, `MEMCORE_AUTO_EMBED_DELAY`
 (seconds, default 90) and `MEMCORE_AUTO_EMBED_INTERVAL` (seconds between idle
 checks, default 10). Read-only connections never run it.
 
+**Model unloaded when idle**: a process drops the model after 10 minutes
+without a search or an embedding, and loads it again on the next one (in the
+background for a server: lexical search answers meanwhile). Measured on
+Windows: about 1.9 GB of private memory with the model, 0.55 GB once it is
+unloaded, so each idle AI session gives back about 1.3 GB. Reloading takes
+15 to 30 s on a hard disk. `MEMCORE_EMBED_IDLE` sets the delay in seconds
+(default 600, `0` keeps the model loaded).
+
 ---
 
 ## Updating

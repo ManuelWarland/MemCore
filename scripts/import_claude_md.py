@@ -19,6 +19,9 @@ sys.path.insert(0, str(Path(__file__).parent))
 import memcore  # noqa: E402
 
 CLAUDE_MD_PATH = Path(os.environ.get("MEMCORE_CLAUDE_MD", Path.home() / ".claude" / "CLAUDE.md"))
+# fichier de règles communes à toutes les IA (CLAUDE.md le charge par @ : sans cet import, son contenu sortirait de la recherche)
+COMMUN_PATH = Path(os.environ.get("MEMCORE_REGLES_COMMUNES", r"E:\QG IA Manu\3 - UTILITAIRES\RÈGLES ET CONVENTIONS\Regles-communes-IA.md"))
+SOURCES = [(CLAUDE_MD_PATH, "claude-md-"), (COMMUN_PATH, "regles-communes-")]
 SCOPE = "global"
 
 SECTION_RE = re.compile(r"^#{1,2}\s+(.+?)\s*$", re.MULTILINE)
@@ -45,34 +48,38 @@ def parse_sections(text):
     return sections
 
 
-def main():
-    if not CLAUDE_MD_PATH.exists():
-        print(f"CLAUDE.md not found: {CLAUDE_MD_PATH}", file=sys.stderr)
-        return 1
-
-    text = CLAUDE_MD_PATH.read_text(encoding="utf-8")
-    sections = parse_sections(text)
-
+def importer(chemin, prefixe):
+    text = chemin.read_text(encoding="utf-8")
     imported = 0
-    for heading, body in sections:
+    for heading, body in parse_sections(text):
         if not body:
             continue
         type_ = "user" if PROFILE_HEADING_RE.search(heading) else "feedback"
-        name = "claude-md-" + slugify(heading)
+        name = prefixe + slugify(heading)
         memcore.add_entry(
             scope=SCOPE,
             type_=type_,
             name=name,
             content=body,
             description=heading,
-            source_path=str(CLAUDE_MD_PATH),
+            source_path=str(chemin),
         )
         imported += 1
         print(f"  [{SCOPE}] {name}")
+    print(f"\nImported/updated: {imported} sections from {chemin.name}")
+    return imported
 
-    print(f"\nImported/updated: {imported} sections from CLAUDE.md")
+
+def main():
+    if not CLAUDE_MD_PATH.exists():
+        print(f"CLAUDE.md not found: {CLAUDE_MD_PATH}", file=sys.stderr)
+        return 1
+    for chemin, prefixe in SOURCES:
+        if chemin.exists():
+            importer(chemin, prefixe)
+        else:
+            print(f"(absent, ignoré) {chemin}", file=sys.stderr)
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())
